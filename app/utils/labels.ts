@@ -16,6 +16,8 @@ export const reasonText: Record<string, { title: string; hint: string }> = {
   non_final: { title: 'Bukan dokumen final', hint: 'Proforma invoice atau penawaran tidak dapat dipakai sebagai underlying.' },
   language: { title: 'Bahasa tidak didukung', hint: 'Hanya bahasa Indonesia dan Inggris.' },
   ocr_low: { title: 'Hasil baca kurang yakin', hint: 'Kualitas pindaian rendah, periksa semua angka.' },
+  duplicate_upload: { title: 'Dokumen sudah pernah diunggah', hint: 'Dokumen underlying hanya boleh dipakai sekali. Lihat dokumen yang sudah ada.' },
+  duplicate_similar: { title: 'Mirip dokumen yang sudah ada', hint: 'Nomor atau penerbit hampir sama. Periksa apakah ini dokumen yang sama.' },
 }
 export const reasonOf = (r: { code: string; message: string }) =>
   reasonText[r.code] ?? { title: r.message, hint: '' }
