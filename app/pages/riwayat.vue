@@ -1,9 +1,10 @@
 <script setup lang="ts">
 const { api } = useApi()
 const { user } = useAuth()
+const route = useRoute()
 const openPdf = useOpenPdf()
 
-const q = ref('')
+const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const risk = ref('')
 const confirmed = ref('')
 const from = ref('')
@@ -108,14 +109,14 @@ onBeforeUnmount(() => {
     <div>
       <h1 style="margin: 0 0 4px">Riwayat pemeriksaan</h1>
       <p class="muted" style="margin: 0">
-        {{ user?.is_admin ? 'Semua dokumen.' : 'Dokumen yang kamu unggah.' }} Cari berdasarkan nama berkas, nomor invoice, atau penerbit.
+        {{ user?.is_admin ? 'Semua dokumen.' : 'Dokumen yang kamu unggah.' }} Cari berdasarkan nama berkas, nomor invoice, penerbit, atau nasabah.
       </p>
     </div>
 
     <form class="card filters" @submit.prevent="load">
       <div class="wide">
         <label for="q">Cari</label>
-        <input id="q" v-model="q" type="search" placeholder="Nama berkas, nomor invoice, atau penerbit" />
+        <input id="q" v-model="q" type="search" placeholder="Nama berkas, nomor invoice, penerbit, atau nasabah" />
       </div>
       <div>
         <label for="r">Status</label>
@@ -164,7 +165,8 @@ onBeforeUnmount(() => {
         </div>
         <div class="inv">
           <span>{{ d.fields?.doc_number ?? '-' }}</span>
-          <span class="muted">{{ d.fields?.sender ?? '-' }}</span>
+          <span class="muted">Penerbit: {{ d.fields?.sender ?? '-' }}</span>
+          <span v-if="d.nasabah?.name" class="muted">Nasabah: {{ d.nasabah.name }}</span>
         </div>
         <div class="amt">
           <span>{{ money(d.request?.requested_amount, d.request?.requested_currency ?? d.invoice?.currency) }}</span>

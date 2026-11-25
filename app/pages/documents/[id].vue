@@ -19,8 +19,6 @@ const f = reactive({
 const saving = ref(false)
 const rejecting = ref(false)
 const reason = ref('')
-const fixTotal = ref(false)
-const fixReason = ref('')
 const rejectError = ref('')
 const problem = ref<{ message: string; reasons: { code: string; message: string }[] } | null>(null)
 const notice = ref<{ open: boolean; kind: 'success' | 'error'; title: string; message?: string; detail?: string; actionLabel?: string }>({
@@ -32,7 +30,11 @@ const candidates = computed<any[]>(() => inv.value?.candidates ?? [])
 const isNear = computed(() => inv.value?.match_status === 'near')
 const cur = computed(() => f.currency || inv.value?.currency || '')
 const readOnly = computed(() => !user.value?.is_admin || !!doc.value?.confirmed_at || !!doc.value?.rejected_at)
-const canSubmit = computed(() => !saving.value && !(isNear.value && !f.invoice_choice))
+const isExact = computed(() => inv.value?.match_status === 'exact')
+// Dokumen hanya boleh dipakai sekali: invoice yang sudah tercatat tidak bisa dikonfirmasi lagi,
+// dan untuk invoice yang mirip petugas harus memastikan dokumen ini memang bukan yang sama.
+const canSubmit = computed(() => !saving.value && !isExact.value && !(isNear.value && f.invoice_choice !== 'new'))
+const dupReason = computed(() => (doc.value?.risk?.reasons ?? []).find((r: any) => r.code === 'already_uploaded') ?? null)
 
 const verdictText: Record<string, string> = { same: 'sama persis', similar: 'mirip', different: 'berbeda' }
 
@@ -76,79 +78,17 @@ const cents = (v: any) => {
   const n = Number(String(v ?? '').replace(',', '.'))
   return Number.isFinite(n) && String(v ?? '') !== '' ? Math.round(n * 100) : null
 }
-const hist = ref<any>(null)
-async function loadHistory(invoiceId: string | null) {
-  hist.value = null
-  if (!invoiceId) return
-  try {
-    hist.value = await api(`/invoices/${invoiceId}/history`)
-  } catch {
-    hist.value = null
-  }
-}
-const targetId = computed<string | null>(() => {
-  if (isNear.value && !doc.value?.confirmed_at) {
-    return f.invoice_choice && f.invoice_choice !== 'new' ? f.invoice_choice : null
-  }
-  return inv.value?.invoice_id ? String(inv.value.invoice_id) : null
-})
-watch(targetId, (v) => loadHistory(v), { immediate: true })
-
-// Saldo invoice yang akan dipakai, dalam sen. Nilai sisa selalu terkini dari server.
-const target = computed(() => {
-  if (isNear.value && !doc.value?.confirmed_at) {
-    if (!f.invoice_choice) return null
-    if (f.invoice_choice === 'new') {
-      const a = cents(f.amount)
-      return a == null ? null : { total: a, used: 0, remaining: a }
-    }
-    const c = candidates.value.find((x) => String(x.invoice_id) === f.invoice_choice)
-    return c ? { total: cents(c.total), used: cents(c.used), remaining: cents(c.remaining) } : null
-  }
-  if (inv.value?.match_status === 'exact') {
-    const h = hist.value?.invoice
-    return h
-      ? { total: cents(h.total), used: cents(h.used), remaining: cents(h.remaining) }
-      : { total: cents(inv.value.total), used: cents(inv.value.used), remaining: cents(inv.value.remaining) }
-  }
-  const a = cents(f.amount)
-  return a == null ? null : { total: a, used: 0, remaining: a }
-})
-
-const outcome = computed(() => {
+// Nominal pengajuan dibandingkan dengan nominal dokumen. Dokumen hanya bisa dipakai sekali.
+const nominal = computed(() => {
   const req = cents(doc.value?.request?.requested_amount)
-  if (req == null) return null
-  if (isNear.value && !f.invoice_choice) return { kind: 'pick' as const }
-  const t = target.value
-  if (!t || t.remaining == null) return null
-  return {
-    kind: (req > t.remaining ? 'over' : 'ok') as 'over' | 'ok',
-    req, t, after: t.remaining - req, over: req - t.remaining,
-  }
+  const typed = cents(f.amount)
+  if (req == null || typed == null) return null
+  return { req: req / 100, doc: typed / 100, over: req > typed }
 })
-const m = (c: number | null | undefined) => (c == null ? '–' : money(c / 100, cur.value))
 
 function fail(message: string, reasons: any[] = []) {
   problem.value = { message, reasons }
 }
-
-// Total invoice tercatat vs nominal yang diisi petugas
-const totalDiff = computed(() => {
-  if (doc.value?.confirmed_at || doc.value?.rejected_at) return null
-  let recorded: number | null = null
-  if (isNear.value) {
-    if (!f.invoice_choice || f.invoice_choice === 'new') return null
-    recorded = cents(candidates.value.find((c) => String(c.invoice_id) === f.invoice_choice)?.total)
-  } else if (inv.value?.match_status === 'exact') {
-    recorded = cents(inv.value.total)
-  }
-  const typed = cents(f.amount)
-  if (recorded == null || typed == null || recorded === typed) return null
-  return { recorded: recorded / 100, typed: typed / 100 }
-})
-watch(totalDiff, (v) => {
-  if (!v) { fixTotal.value = false; fixReason.value = '' }
-})
 
 async function confirm() {
   problem.value = null
@@ -161,21 +101,14 @@ async function confirm() {
     if ((f as any)[k]) body[k] = (f as any)[k]
   }
 
-  if (fixTotal.value && totalDiff.value) {
-    if (fixReason.value.trim().length < 5) return fail('Isi alasan koreksi total (minimal 5 karakter).')
-    body.correct_total = true
-    body.correction_reason = fixReason.value.trim()
-  }
   saving.value = true
   try {
     const r = await api(`/documents/${id}/confirm`, { method: 'POST', body })
     doc.value = r.data ?? r
     notice.value = {
-      open: true, kind: 'success', title: 'Pemakaian tercatat',
+      open: true, kind: 'success', title: 'Dokumen dikonfirmasi',
       message: 'Dokumen sudah dikonfirmasi.',
-      detail: doc.value.invoice?.remaining_after != null
-        ? `Sisa invoice sekarang ${money(doc.value.invoice.remaining_after, doc.value.invoice.currency)}`
-        : undefined,
+      detail: 'Status dokumen sekarang hijau.',
       actionLabel: 'Ke riwayat',
     }
   } catch (e: any) {
@@ -247,7 +180,6 @@ async function reject() {
         <template v-else>Hanya petugas yang dapat mengonfirmasi dokumen.</template>
       </p>
       <ResultCard :doc="doc" open />
-      <InvoiceHistory v-if="hist" :hist="hist" :current-id="doc.id" style="margin-top: 16px" />
     </template>
 
     <!-- konfirmasi petugas -->
@@ -264,6 +196,11 @@ async function reject() {
 
       <form class="card form" @submit.prevent="confirm">
         <div class="banner" :class="doc.risk.status">{{ statusLabel[doc.risk.status] }}</div>
+        <p class="muted" style="margin: 0">
+          Diunggah oleh <strong>{{ doc.uploaded_by ?? '-' }}</strong> untuk nasabah <strong>{{ doc.nasabah?.name ?? '-' }}</strong>.
+          Dokumen ini hanya boleh dipakai satu kali.<br />
+          Tujuan transaksi: <strong>{{ doc.purpose ?? '-' }}</strong> · Cabang: <strong>{{ doc.branch ?? '-' }}</strong>
+        </p>
 
 
         <div v-if="problem" class="error" role="alert">
@@ -274,7 +211,7 @@ async function reject() {
             ini berlaku untuk data yang sudah kamu isi. Jika data sudah benar, tolak dokumen ini.
           </p>
           <ul v-if="problem.reasons.length" style="margin: 6px 0 0; padding-left: 18px">
-            <li v-for="(r, i) in problem.reasons" :key="i">{{ reasonOf(r).title }}<template v-if="reasonOf(r).hint"> — {{ reasonOf(r).hint }}</template></li>
+            <li v-for="(r, i) in problem.reasons" :key="i">{{ reasonView(r).title }}<template v-if="reasonView(r).hint"> — {{ reasonView(r).hint }}</template></li>
           </ul>
           <button v-if="problem.reasons.length && !rejecting" type="button" class="btn danger" style="margin-top: 8px" @click="startReject">
             Tolak dokumen ini
@@ -283,8 +220,8 @@ async function reject() {
 
         <ul v-if="doc.risk.reasons?.length" class="reasons">
           <li v-for="r in doc.risk.reasons" :key="r.code">
-            <strong>{{ reasonOf(r).title }}</strong>
-            <span v-if="reasonOf(r).hint">{{ reasonOf(r).hint }}</span>
+            <strong>{{ reasonView(r).title }}</strong>
+            <span v-if="reasonView(r).hint">{{ reasonView(r).hint }}</span>
           </li>
         </ul>
 
@@ -326,18 +263,17 @@ async function reject() {
           </div>
         </div>
 
-        <p v-if="inv?.bill_to" class="muted" style="margin: 0">
-          Pembeli menurut dokumen: <strong>{{ inv.bill_to }}</strong>
-        </p>
+        <CompareTable :compare="doc.compare" />
+
+        <BuyerHistory :doc-id="doc.id" :buyer="doc.buyer?.name" />
 
         <fieldset v-if="isNear" class="choice">
-          <legend>Ada invoice yang mirip. Pilih satu.</legend>
+          <legend>Ada invoice yang mirip. Apakah ini dokumen yang sama?</legend>
 
-          <label v-for="c in candidates" :key="c.invoice_id" class="cand" :class="{ on: f.invoice_choice === String(c.invoice_id) }">
-            <input v-model="f.invoice_choice" type="radio" name="choice" :value="String(c.invoice_id)" />
+          <div v-for="c in candidates" :key="c.invoice_id" class="cand dup">
             <div>
-              <strong>Sama dengan invoice #{{ c.invoice_id }} · {{ c.number }}</strong>
-              <span class="muted">{{ c.issuer }} · sisa {{ money(c.remaining, c.currency) }} dari {{ money(c.total, c.currency) }}</span>
+              <strong>Mirip invoice #{{ c.invoice_id }} · {{ c.number }}</strong>
+              <span class="muted">{{ c.issuer }} · {{ money(c.total, c.currency) }}</span>
               <span v-if="c.compare" class="cmp">
                 <i :class="c.compare.number?.verdict">Nomor {{ verdictText[c.compare.number?.verdict] }}</i>
                 <i :class="c.compare.issuer?.verdict">Penerbit {{ verdictText[c.compare.issuer?.verdict] }}</i>
@@ -346,61 +282,39 @@ async function reject() {
                 </i>
               </span>
             </div>
-          </label>
+          </div>
 
+          <label class="cand" :class="{ on: f.invoice_choice === 'dup' }">
+            <input v-model="f.invoice_choice" type="radio" name="choice" value="dup" />
+            <div><strong>Dokumen yang sama</strong><span class="muted">Sudah pernah dipakai. Dokumen hanya bisa dipakai sekali, jadi tidak bisa dikonfirmasi; tolak dokumen ini.</span></div>
+          </label>
           <label class="cand" :class="{ on: f.invoice_choice === 'new' }">
             <input v-model="f.invoice_choice" type="radio" name="choice" value="new" />
-            <div><strong>Invoice baru</strong><span class="muted">Bukan salah satu di atas. Dicatat sebagai invoice dengan saldo sendiri.</span></div>
+            <div><strong>Bukan dokumen yang sama</strong><span class="muted">Dicatat sebagai invoice baru.</span></div>
           </label>
+          <p v-if="f.invoice_choice === 'dup'" class="bad" style="margin: 0">Dokumen yang sama tidak bisa dikonfirmasi. Gunakan tombol “Tolak dokumen”.</p>
         </fieldset>
 
-        <p v-else-if="inv?.match_status === 'exact'" class="muted" style="margin: 0">
-          Dikenali sebagai invoice #{{ inv.invoice_id }}. Sisa {{ money(inv.remaining, inv.currency) }}
-          <template v-if="inv.total"> dari {{ money(inv.total, inv.currency) }}</template>.
+        <p v-else-if="isExact" class="bad" style="margin: 0">
+          Invoice ini sudah tercatat (#{{ inv.invoice_id }}). Dokumen hanya boleh dipakai sekali, jadi tidak bisa dikonfirmasi.
         </p>
-        <p v-else class="muted" style="margin: 0">Invoice ini belum tercatat. Akan dicatat sebagai invoice baru.</p>
+        <p v-else class="muted" style="margin: 0">Invoice ini belum tercatat. Akan dicatat sebagai pemakaian penuh satu kali.</p>
 
-        <InvoiceHistory v-if="hist" :hist="hist" />
-        <div v-if="totalDiff" class="totalfix">
-          <strong>Total invoice berbeda dari catatan</strong>
-          <p>
-            Tercatat {{ money(totalDiff.recorded, cur) }}, sedangkan nominal yang kamu isi {{ money(totalDiff.typed, cur) }}.
-            Periksa angka pada gambar dokumen.
-          </p>
-          <label class="check">
-            <input v-model="fixTotal" type="checkbox" />
-            Koreksi total invoice tercatat menjadi {{ money(totalDiff.typed, cur) }}
-          </label>
-          <template v-if="fixTotal">
-            <label for="fixr">Alasan koreksi</label>
-            <input id="fixr" v-model="fixReason" placeholder="Contoh: total sebelumnya salah baca dari pindaian" />
-            <small class="muted">Nilai lama, nilai baru, alasan, petugas, dan waktunya tersimpan. Total tidak boleh lebih kecil dari pemakaian yang sudah tercatat.</small>
-          </template>
-          <small v-else class="muted">Tanpa dicentang, total tercatat tetap dipertahankan.</small>
-        </div>
         <div>
           <label for="trx">Nomor transaksi</label>
           <input id="trx" v-model="f.transaction_ref" placeholder="Contoh: TRX-2026-0001" />
         </div>
 
-        <div class="outcome" aria-live="polite">
-          <strong>Perhitungan saldo invoice</strong>
-          <p v-if="!outcome" class="muted" style="margin: 6px 0 0">Belum bisa dihitung.</p>
-          <p v-else-if="outcome.kind === 'pick'" style="margin: 6px 0 0">Pilih salah satu invoice di atas dulu.</p>
-          <template v-else>
-            <table class="calc">
-              <tbody>
-                <tr><td>Total invoice</td><td>{{ m(outcome.t.total) }}</td></tr>
-                <tr><td>Sudah dipakai sebelumnya</td><td>− {{ m(outcome.t.used) }}</td></tr>
-                <tr class="sub"><td>Sisa sekarang</td><td>{{ m(outcome.t.remaining) }}</td></tr>
-                <tr><td>Pemakaian ini (nominal transaksi)</td><td>− {{ m(outcome.req) }}</td></tr>
-                <tr class="sum" :class="{ bad: outcome.kind === 'over' }"><td>Sisa setelah dikonfirmasi</td><td>{{ m(outcome.after) }}</td></tr>
-              </tbody>
-            </table>
-            <p v-if="outcome.kind === 'over'" class="bad" style="margin: 6px 0 0">
-              Melebihi sisa sebesar {{ m(outcome.over) }}. Kemungkinan ditolak.
-            </p>
-          </template>
+        <div v-if="nominal" class="outcome" :class="{ over: nominal.over }" aria-live="polite">
+          <strong>Pemeriksaan nominal</strong>
+          <table class="calc">
+            <tbody>
+              <tr><td>Nominal pada dokumen</td><td>{{ money(nominal.doc, cur) }}</td></tr>
+              <tr class="sum" :class="{ bad: nominal.over }"><td>Nominal pengajuan</td><td>{{ money(nominal.req, cur) }}</td></tr>
+            </tbody>
+          </table>
+          <p v-if="nominal.over" class="bad" style="margin: 6px 0 0">Pengajuan melebihi nominal dokumen. Dokumen hanya bisa dipakai sekali, jadi pengajuan ini akan ditolak.</p>
+          <p v-else style="margin: 6px 0 0">Pengajuan tidak melebihi nominal dokumen.</p>
           <small>Perkiraan di layar. Keputusan akhir dihitung ulang oleh sistem saat konfirmasi.</small>
         </div>
 
@@ -415,7 +329,7 @@ async function reject() {
 
         <div class="acts">
           <template v-if="!rejecting">
-            <button class="btn" :disabled="!canSubmit">{{ saving ? 'Menyimpan…' : 'Konfirmasi dan catat pemakaian' }}</button>
+            <button class="btn" :disabled="!canSubmit">{{ saving ? 'Menyimpan…' : 'Konfirmasi dokumen' }}</button>
             <button type="button" class="btn danger" @click="startReject">Tolak dokumen</button>
           </template>
           <template v-else>
@@ -476,8 +390,6 @@ h1 { margin: 8px 0 20px; }
   .pdf iframe { height: 60vh; }
   .fields { grid-template-columns: 1fr; }
 }
-.totalfix { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #e6c36a; background: #fff8e6; border-radius: 10px; font-size: 14px; }
-.totalfix p { margin: 0; }
-.totalfix .check { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
-.totalfix .check input { width: auto; height: auto; }
+.cand.dup { cursor: default; background: #f8fafc; }
+.outcome.over { background: #fff8f8; }
 </style>

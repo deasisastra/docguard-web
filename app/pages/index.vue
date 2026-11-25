@@ -3,6 +3,11 @@ const { api } = useApi()
 
 const file = ref<File | null>(null)
 const previewBase = ref('')
+const nasabah = ref('')
+const purpose = ref('')
+const branch = ref('')
+// Daftar cabang contoh; ubah sesuai cabang yang dipakai.
+const branches = ['Jakarta Pusat', 'Jakarta Selatan', 'Jakarta Barat', 'Jakarta Timur', 'Jakarta Utara', 'Bandung', 'Semarang', 'Surabaya', 'Medan', 'Makassar', 'Denpasar']
 const amount = ref('')
 const currency = ref('')
 const currencies = ['IDR', 'USD', 'EUR', 'JPY', 'CNY', 'SGD', 'GBP', 'AUD', 'MYR', 'HKD', 'CHF', 'THB']
@@ -21,20 +26,19 @@ async function goResult() {
 const elapsed = ref(0)
 let timer: ReturnType<typeof setInterval> | null = null
 
-// Kunci pencegah unggah ganda: berkas + data transaksi yang sudah berhasil dikirim.
-// Tombol aktif lagi bila berkas diganti ATAU nominal/mata uang/tanggal berubah
-// (invoice yang sama boleh dipakai bertahap dengan nominal berbeda).
+// Kunci pencegah unggah ganda: berkas yang sudah berhasil dikirim.
+// Dokumen hanya boleh diunggah sekali, jadi mengubah nominal atau tanggal tidak membuka kunci;
+// tombol aktif lagi hanya bila berkas diganti.
 const sentKey = ref('')
 const currentKey = computed(() => {
   if (!file.value) return ''
   const f = file.value
-  const amt = amount.value.replace(/\s/g, '').replace(',', '.')
-  return [f.name, f.size, f.lastModified, currency.value, amt, useDate.value].join('|')
+  return [f.name, f.size, f.lastModified].join('|')
 })
 const alreadySent = computed(() => !!currentKey.value && currentKey.value === sentKey.value)
 
-// Kartu hasil hanya tampil selama isian form masih sama dengan yang menghasilkannya.
-// Berkas atau data transaksi diubah: kartu lama langsung hilang (tetap ada di Riwayat).
+// Kartu hasil hanya tampil selama berkas masih sama dengan yang menghasilkannya.
+// Berkas diganti: kartu lama langsung hilang (tetap ada di Riwayat).
 const resultKey = ref('')
 const showResults = computed(() => results.value.length > 0 && resultKey.value === currentKey.value)
 
@@ -71,15 +75,21 @@ async function submit() {
   error.value = ''
   const amt = amount.value.replace(/\s/g, '').replace(',', '.')
   if (!file.value) return (error.value = 'Pilih berkas PDF dulu.')
+  if (nasabah.value.trim().length < 2) return (error.value = 'Isi nama nasabah.')
+  if (purpose.value.trim().length < 3) return (error.value = 'Isi tujuan transaksi.')
+  if (!branch.value) return (error.value = 'Pilih cabang.')
   if (!/^\d+(\.\d{1,2})?$/.test(amt)) return (error.value = 'Nominal harus angka, contoh 5000 atau 5000.50.')
   if (!currency.value) return (error.value = 'Pilih mata uang transaksi.')
   if (alreadySent.value) {
-    return (error.value = 'Dokumen ini sudah diunggah. Ganti berkas, atau ubah nominal, mata uang, atau tanggal transaksi untuk mengunggah lagi.')
+    return (error.value = 'Dokumen ini sudah diunggah. Satu dokumen hanya bisa diunggah sekali; pilih berkas lain.')
   }
 
   const key = currentKey.value
   const body = new FormData()
   body.append('file', file.value)
+  body.append('nasabah_name', nasabah.value.trim())
+  body.append('transaction_purpose', purpose.value.trim())
+  body.append('branch', branch.value)
   body.append('requested_amount', amt)
   body.append('use_date', useDate.value)
   body.append('requested_currency', currency.value)
@@ -128,7 +138,7 @@ async function submit() {
   <main style="max-width: 1100px; margin: 32px auto; padding: 0 16px; display: grid; gap: 24px">
     <div>
       <h1 style="margin: 0 0 4px">Periksa dokumen underlying</h1>
-      <p class="muted" style="margin: 0">Unggah invoice PDF. Sistem membaca, mengenali invoice yang sama, dan menghitung sisa nominalnya.</p>
+      <p class="muted" style="margin: 0">Unggah invoice PDF. Sistem membaca dokumennya, memeriksa apakah sudah pernah diunggah, dan menampilkan riwayat pembelinya.</p>
     </div>
 
     <form class="card upload" @submit.prevent="submit">
@@ -143,6 +153,25 @@ async function submit() {
           <span class="pick">{{ file ? 'Ganti berkas' : 'Pilih berkas' }}</span>
         </label>
         <input id="f" class="sr" type="file" accept="application/pdf" @change="onFile" />
+      </div>
+
+      <div>
+        <label for="n">Nama nasabah</label>
+        <input id="n" v-model="nasabah" placeholder="Nasabah yang mengajukan transaksi" autocomplete="off" />
+      </div>
+
+      <div class="formrow2">
+        <div>
+          <label for="tp">Tujuan transaksi</label>
+          <input id="tp" v-model="purpose" placeholder="Contoh: Pembayaran supplier A" autocomplete="off" />
+        </div>
+        <div>
+          <label for="br">Cabang</label>
+          <select id="br" v-model="branch">
+            <option value="" disabled>Pilih cabang</option>
+            <option v-for="b in branches" :key="b" :value="b">{{ b }}</option>
+          </select>
+        </div>
       </div>
 
       <div class="formrow">
@@ -167,7 +196,7 @@ async function submit() {
       </div>
 
       <p v-if="alreadySent && !loading" class="muted" style="margin: 0" role="status">
-        Dokumen ini sudah diunggah. Ganti berkas, atau ubah nominal, mata uang, atau tanggal transaksi untuk mengunggah lagi.
+        Dokumen ini sudah diunggah. Satu dokumen hanya bisa diunggah sekali; pilih berkas lain.
       </p>
 
       <div v-if="previewUrl" class="preview">
@@ -193,7 +222,7 @@ async function submit() {
         Sedang membaca dokumen. Pindaian kertas bisa memakan waktu sekitar satu menit.
       </p>
       <p class="muted" style="margin: 0">
-        Hanya PDF. Berkas yang sama boleh diunggah lagi untuk pemakaian bertahap, dengan nominal atau tanggal transaksi yang berbeda.
+        Hanya PDF. Satu dokumen hanya bisa diunggah sekali dan dipakai sekali; unggahan berikutnya langsung berstatus merah.
       </p>
       <div v-if="error" class="error" role="alert">{{ error }}</div>
     </form>
@@ -215,8 +244,10 @@ async function submit() {
 .pv-tips { background: #F8FAFC; border-radius: 10px; padding: 16px 18px; font-size: 14px; }
 .pv-tips h3 { margin: 0 0 8px; font-size: 14px; }
 .pv-tips ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: #4B5563; }
+.formrow2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
 .rhead { display: flex; justify-content: space-between; align-items: center; }
 @media (max-width: 900px) {
+  .formrow2 { grid-template-columns: minmax(0, 1fr); }
   .formrow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .formrow .btn { grid-column: 1 / -1; }
 }
