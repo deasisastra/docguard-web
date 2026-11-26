@@ -14,7 +14,7 @@ const pdfError = ref('')
 const currencies = ['IDR', 'USD', 'EUR', 'JPY', 'CNY', 'SGD', 'GBP', 'AUD', 'MYR', 'HKD', 'CHF', 'THB']
 const f = reactive({
   amount: '', currency: '', invoice_number: '', issuer: '',
-  issue_date: '', due_date: '', invoice_choice: '', transaction_ref: '',
+  issue_date: '', due_date: '', invoice_choice: '', transaction_ref: '', branch: '',
 })
 const saving = ref(false)
 const rejecting = ref(false)
@@ -95,8 +95,9 @@ async function confirm() {
   const amount = f.amount.replace(/\s/g, '').replace(',', '.')
   if (!/^\d+(\.\d{1,2})?$/.test(amount)) return fail('Nominal harus angka, contoh 13215 atau 13215.50.')
   if (!f.transaction_ref.trim()) return fail('Isi nomor transaksi.')
+  if (!f.branch) return fail('Pilih cabang yang mengonfirmasi.')
 
-  const body: Record<string, any> = { amount, transaction_ref: f.transaction_ref.trim() }
+  const body: Record<string, any> = { amount, transaction_ref: f.transaction_ref.trim(), branch: f.branch }
   for (const k of ['currency', 'invoice_number', 'issuer', 'issue_date', 'due_date', 'invoice_choice'] as const) {
     if ((f as any)[k]) body[k] = (f as any)[k]
   }
@@ -300,6 +301,14 @@ async function reject() {
           Invoice ini sudah tercatat (#{{ inv.invoice_id }}). Dokumen hanya boleh dipakai sekali, jadi tidak bisa dikonfirmasi.
         </p>
         <p v-else class="muted" style="margin: 0">Invoice ini belum tercatat. Akan dicatat sebagai pemakaian penuh satu kali.</p>
+
+        <div>
+          <label for="br">Cabang yang mengonfirmasi</label>
+          <select id="br" v-model="f.branch">
+            <option value="" disabled>Pilih cabang</option>
+            <option v-for="b in BRANCHES" :key="b" :value="b">{{ b }}</option>
+          </select>
+        </div>
 
         <div>
           <label for="trx">Nomor transaksi</label>

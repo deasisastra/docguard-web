@@ -57,7 +57,6 @@ const banner = computed(() => {
           <div><dt>Nominal pengajuan</dt><dd>{{ money(d.request?.requested_amount, d.request?.requested_currency ?? '') }}</dd></div>
           <div><dt>Tanggal transaksi</dt><dd>{{ d.request?.use_date ?? '-' }}</dd></div>
           <div><dt>Tujuan transaksi</dt><dd>{{ d.purpose ?? '-' }}</dd></div>
-          <div><dt>Cabang</dt><dd>{{ d.branch ?? '-' }}</dd></div>
         </dl>
         <div class="actions">
           <button type="button" class="btn secondary" @click="openPdf(d.id)">Lihat PDF</button>

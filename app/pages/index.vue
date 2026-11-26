@@ -6,9 +6,7 @@ const file = ref<File | null>(null)
 const previewBase = ref('')
 const nasabah = ref('')
 const purpose = ref('')
-const branch = ref('')
-// Daftar cabang contoh; ubah sesuai cabang yang dipakai.
-const branches = ['Jakarta Pusat', 'Jakarta Selatan', 'Jakarta Barat', 'Jakarta Timur', 'Jakarta Utara', 'Bandung', 'Semarang', 'Surabaya', 'Medan', 'Makassar', 'Denpasar']
+
 const amount = ref('')
 const currency = ref('')
 const currencies = ['IDR', 'USD', 'EUR', 'JPY', 'CNY', 'SGD', 'GBP', 'AUD', 'MYR', 'HKD', 'CHF', 'THB']
@@ -78,7 +76,6 @@ async function submit() {
   if (!file.value) return (error.value = 'Pilih berkas PDF dulu.')
   if (user.value?.is_admin && nasabah.value.trim().length < 2) return (error.value = 'Isi nama nasabah.')
   if (purpose.value.trim().length < 3) return (error.value = 'Isi tujuan transaksi.')
-  if (!branch.value) return (error.value = 'Pilih cabang.')
   if (!/^\d+(\.\d{1,2})?$/.test(amt)) return (error.value = 'Nominal harus angka, contoh 5000 atau 5000.50.')
   if (!currency.value) return (error.value = 'Pilih mata uang transaksi.')
   if (alreadySent.value) {
@@ -90,7 +87,6 @@ async function submit() {
   body.append('file', file.value)
   if (user.value?.is_admin) body.append('nasabah_name', nasabah.value.trim())
   body.append('transaction_purpose', purpose.value.trim())
-  body.append('branch', branch.value)
   body.append('requested_amount', amt)
   body.append('use_date', useDate.value)
   body.append('requested_currency', currency.value)
@@ -161,18 +157,9 @@ async function submit() {
         <input id="n" v-model="nasabah" placeholder="Nasabah yang mengajukan transaksi" autocomplete="off" />
       </div>
 
-      <div class="formrow2">
-        <div>
-          <label for="tp">Tujuan transaksi</label>
-          <input id="tp" v-model="purpose" placeholder="Contoh: Pembayaran supplier A" autocomplete="off" />
-        </div>
-        <div>
-          <label for="br">Cabang</label>
-          <select id="br" v-model="branch">
-            <option value="" disabled>Pilih cabang</option>
-            <option v-for="b in branches" :key="b" :value="b">{{ b }}</option>
-          </select>
-        </div>
+      <div>
+        <label for="tp">Tujuan transaksi</label>
+        <input id="tp" v-model="purpose" placeholder="Contoh: Pembayaran supplier A" autocomplete="off" />
       </div>
 
       <div class="formrow">
