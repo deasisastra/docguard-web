@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
         <label for="q">Cari</label>
         <input id="q" v-model="q" type="search" placeholder="Nama berkas, nomor invoice, penerbit, atau nasabah" />
       </div>
-      <div>
+      <div v-if="user?.is_admin">
         <label for="r">Status</label>
         <select id="r" v-model="risk">
           <option value="">Semua</option>
@@ -173,8 +173,10 @@ onBeforeUnmount(() => {
           <span class="muted">permintaan</span>
         </div>
         <div class="state">
-          <span class="chip" :class="d.risk?.status ?? 'red'">{{ d.risk ? statusShort[d.risk.status] : 'Gagal' }}</span>
-          {{ d.confirmed_at ? 'Terkonfirmasi' : d.rejected_at ? 'Ditolak' : 'Belum diputuskan' }}
+          <span v-if="d.risk" class="chip" :class="d.risk.status">{{ statusShort[d.risk.status] }}</span>
+          <span v-else-if="d.review" class="chip" :class="d.review.state">{{ ({ processing: 'Diproses', under_review: 'Ditinjau', approved: 'Disetujui', rejected: 'Ditolak' } as any)[d.review.state] }}</span>
+          <span v-else class="chip red">Gagal</span>
+          <template v-if="d.risk">{{ d.confirmed_at ? 'Terkonfirmasi' : d.rejected_at ? 'Ditolak' : 'Belum diputuskan' }}</template>
         </div>
         <div class="act">
           <button type="button" class="btn secondary" style="height: 36px" @click="openPdf(d.id)">PDF</button>
@@ -217,7 +219,9 @@ onBeforeUnmount(() => {
 .chip { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
 .chip.green { background: #E3F4EA; color: #14532D; }
 .chip.yellow { background: #FFF1CC; color: #6B3F06; }
-.chip.red { background: #FDE2E2; color: #7F1D1D; }
+.chip.red, .chip.rejected { background: #FDE2E2; color: #7F1D1D; }
+.chip.approved { background: #E3F4EA; color: #14532D; }
+.chip.under_review, .chip.processing { background: #E8EEFF; color: #1D3FBF; }
 
 .pager { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid #E5E9F0; }
 

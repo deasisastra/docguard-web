@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const { api } = useApi()
+const { user } = useAuth()
 
 const file = ref<File | null>(null)
 const previewBase = ref('')
@@ -63,7 +64,7 @@ async function poll(id: number) {
   for (let i = 0; i < 90; i++) {
     const res = await api(`/documents/${id}`)
     const d = res.data ?? res
-    const done = d.risk?.status || d.error || ['failed', 'error'].includes(d.status)
+    const done = d.risk?.status || d.error || ['done', 'failed', 'error'].includes(d.status)
     if (done) return d
     await wait(1000)
   }
@@ -75,7 +76,7 @@ async function submit() {
   error.value = ''
   const amt = amount.value.replace(/\s/g, '').replace(',', '.')
   if (!file.value) return (error.value = 'Pilih berkas PDF dulu.')
-  if (nasabah.value.trim().length < 2) return (error.value = 'Isi nama nasabah.')
+  if (user.value?.is_admin && nasabah.value.trim().length < 2) return (error.value = 'Isi nama nasabah.')
   if (purpose.value.trim().length < 3) return (error.value = 'Isi tujuan transaksi.')
   if (!branch.value) return (error.value = 'Pilih cabang.')
   if (!/^\d+(\.\d{1,2})?$/.test(amt)) return (error.value = 'Nominal harus angka, contoh 5000 atau 5000.50.')
@@ -87,7 +88,7 @@ async function submit() {
   const key = currentKey.value
   const body = new FormData()
   body.append('file', file.value)
-  body.append('nasabah_name', nasabah.value.trim())
+  if (user.value?.is_admin) body.append('nasabah_name', nasabah.value.trim())
   body.append('transaction_purpose', purpose.value.trim())
   body.append('branch', branch.value)
   body.append('requested_amount', amt)
@@ -115,7 +116,7 @@ async function submit() {
       notice.value = {
         open: true, kind: 'success', title: 'Dokumen selesai diunggah',
         message: `${doc.original_name} sudah diunggah dan diperiksa.`,
-        detail: doc.risk ? `Hasil: ${statusLabel[doc.risk.status]}` : undefined,
+        detail: doc.risk ? `Hasil: ${statusLabel[doc.risk.status]}` : 'Petugas bank akan meninjau dokumen Anda.',
         actionLabel: 'Lihat hasil',
       }
     }
@@ -155,7 +156,7 @@ async function submit() {
         <input id="f" class="sr" type="file" accept="application/pdf" @change="onFile" />
       </div>
 
-      <div>
+      <div v-if="user?.is_admin">
         <label for="n">Nama nasabah</label>
         <input id="n" v-model="nasabah" placeholder="Nasabah yang mengajukan transaksi" autocomplete="off" />
       </div>

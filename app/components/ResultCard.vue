@@ -2,6 +2,14 @@
 const props = withDefaults(defineProps<{ doc: any; open?: boolean }>(), { open: false })
 const { user } = useAuth()
 const openPdf = useOpenPdf()
+const isStaff = computed(() => !!user.value?.is_admin)
+const reviewText: Record<string, string> = { processing: 'Sedang diproses', under_review: 'Sedang ditinjau', approved: 'Disetujui', rejected: 'Ditolak' }
+const reviewBanner: Record<string, string> = {
+  processing: 'Dokumen sedang diproses',
+  under_review: 'Dokumen diterima · Sedang ditinjau petugas',
+  approved: 'Disetujui petugas',
+  rejected: 'Ditolak petugas',
+}
 
 const d = computed(() => props.doc)
 const cur = computed(() => d.value.invoice?.currency ?? '')
@@ -28,12 +36,34 @@ const banner = computed(() => {
   <details class="card" :open="open">
     <summary class="head">
       <strong class="name">{{ d.original_name }}</strong>
-      <span class="chip" :class="d.risk?.status ?? 'red'">{{ d.risk ? statusShort[d.risk.status] : 'Gagal' }}</span>
+      <span v-if="d.risk" class="chip" :class="d.risk.status">{{ statusShort[d.risk.status] }}</span>
+      <span v-else-if="d.review" class="chip" :class="d.review.state">{{ reviewText[d.review.state] }}</span>
+      <span v-else class="chip red">Gagal</span>
       <span class="muted">#{{ d.id }} · {{ fmtDateTime(d.uploaded_at) }}</span>
     </summary>
 
     <div class="body">
       <div v-if="d.status === 'failed'" class="error" role="alert">Gagal diproses: {{ d.error }}</div>
+
+      <!-- tampilan nasabah: hanya status sederhana, tanpa penilaian sistem -->
+      <template v-else-if="!isStaff && d.review">
+        <div class="banner" :class="d.review.state">{{ reviewBanner[d.review.state] }}</div>
+        <p v-if="d.review.state === 'under_review'" class="muted" style="margin: 0">
+          Dokumen Anda sudah diterima. Petugas bank akan memeriksa dan menghubungi Anda bila diperlukan.
+        </p>
+        <dl class="facts">
+          <div><dt>Nomor invoice</dt><dd>{{ d.fields?.doc_number ?? '-' }}</dd></div>
+          <div><dt>Penerbit invoice</dt><dd>{{ d.fields?.sender ?? '-' }}</dd></div>
+          <div><dt>Nominal pengajuan</dt><dd>{{ money(d.request?.requested_amount, d.request?.requested_currency ?? '') }}</dd></div>
+          <div><dt>Tanggal transaksi</dt><dd>{{ d.request?.use_date ?? '-' }}</dd></div>
+          <div><dt>Tujuan transaksi</dt><dd>{{ d.purpose ?? '-' }}</dd></div>
+          <div><dt>Cabang</dt><dd>{{ d.branch ?? '-' }}</dd></div>
+        </dl>
+        <div class="actions">
+          <button type="button" class="btn secondary" @click="openPdf(d.id)">Lihat PDF</button>
+          <span v-if="d.rejected_at" class="bad">Ditolak: {{ d.reject_reason }}</span>
+        </div>
+      </template>
 
       <template v-else-if="d.risk">
         <div class="banner" :class="d.risk.status">
@@ -109,9 +139,10 @@ const banner = computed(() => {
 .name { font-size: 15px; }
 .body { display: grid; gap: 16px; margin-top: 16px; }
 .chip { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
-.chip.green, .banner.green { background: #E3F4EA; color: #14532D; }
+.chip.green, .banner.green, .chip.approved, .banner.approved { background: #E3F4EA; color: #14532D; }
+.chip.under_review, .banner.under_review, .chip.processing, .banner.processing { background: #E8EEFF; color: #1D3FBF; }
 .chip.yellow, .banner.yellow { background: #FFF1CC; color: #6B3F06; }
-.chip.red, .banner.red { background: #FDE2E2; color: #7F1D1D; }
+.chip.red, .banner.red, .chip.rejected, .banner.rejected { background: #FDE2E2; color: #7F1D1D; }
 .banner { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 10px; font-weight: 600; }
 .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 0; }
 .facts dt { font-size: 12px; color: #4B5563; }

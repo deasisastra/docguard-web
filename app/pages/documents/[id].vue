@@ -168,14 +168,15 @@ async function reject() {
     <p v-if="loading" class="muted">Memuat…</p>
     <div v-else-if="loadError" class="error" role="alert">{{ loadError }}</div>
 
-    <p v-else-if="doc && !doc.risk" class="muted">
+    <p v-else-if="doc && !doc.risk && !doc.review" class="muted">
       Dokumen ini belum selesai diproses atau gagal dibaca. Muat ulang beberapa saat lagi.
     </p>
 
     <!-- baca saja -->
-    <template v-else-if="doc && readOnly">
+    <template v-else-if="doc && (readOnly || !user?.is_admin)">
       <p class="muted" style="margin: 0 0 16px">
-        <template v-if="doc.confirmed_at">Sudah dikonfirmasi pada {{ fmtDateTime(doc.confirmed_at) }}.</template>
+        <template v-if="!user?.is_admin && !doc.confirmed_at && !doc.rejected_at">Dokumen sedang ditinjau petugas bank.</template>
+        <template v-else-if="doc.confirmed_at">Sudah dikonfirmasi pada {{ fmtDateTime(doc.confirmed_at) }}.</template>
         <template v-else-if="doc.rejected_at">Ditolak pada {{ fmtDateTime(doc.rejected_at) }}. Alasan: {{ doc.reject_reason }}</template>
         <template v-else>Hanya petugas yang dapat mengonfirmasi dokumen.</template>
       </p>
