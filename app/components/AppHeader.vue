@@ -50,14 +50,20 @@ onBeforeUnmount(() => {
 
     <div id="main-menu" class="menu" :class="{ open }">
       <nav aria-label="Menu utama">
-        <NuxtLink to="/">Periksa</NuxtLink>
-        <NuxtLink to="/riwayat">Riwayat</NuxtLink>
+        <template v-if="user?.is_admin">
+          <NuxtLink to="/ajuan">Daftar ajuan</NuxtLink>
+        </template>
+        <template v-else>
+          <NuxtLink to="/">Unggah dokumen</NuxtLink>
+          <NuxtLink to="/riwayat">Dokumen saya</NuxtLink>
+        </template>
       </nav>
 
       <div class="profile">
+        <NotificationBell />
         <span class="who">
           <strong>{{ user?.name }}</strong>
-          <span class="muted">{{ user?.unit }} · {{ user?.is_admin ? 'Petugas' : 'Pengguna' }}</span>
+          <span class="muted">{{ user?.unit }} · {{ user?.is_admin ? 'Petugas' : 'Nasabah' }}</span>
         </span>
         <button type="button" class="btn secondary out" @click="logout">Keluar</button>
       </div>
