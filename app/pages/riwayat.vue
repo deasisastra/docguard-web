@@ -4,6 +4,11 @@ const { user } = useAuth()
 const route = useRoute()
 const openPdf = useOpenPdf()
 
+// petugas memakai Daftar ajuan; halaman ini untuk nasabah (Dokumen saya)
+watchEffect(() => {
+  if (user.value?.is_admin) navigateTo('/ajuan', { replace: true })
+})
+
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const risk = ref('')
 const confirmed = ref('')
@@ -16,7 +21,38 @@ const loading = ref(false)
 const error = ref('')
 let t: ReturnType<typeof setTimeout> | null = null
 
-// hapus dokumen
+// batalkan pengajuan (nasabah)
+const cancelTarget = ref<any | null>(null)
+const cancelling = ref(false)
+const cancelError = ref('')
+
+function askCancel(d: any) {
+  cancelError.value = ''
+  cancelTarget.value = d
+}
+function abortCancel() {
+  if (!cancelling.value) cancelTarget.value = null
+}
+async function doCancel() {
+  if (!cancelTarget.value || cancelling.value) return
+  const doc = cancelTarget.value
+  cancelling.value = true
+  cancelError.value = ''
+  try {
+    await api(`/documents/${doc.id}/cancel`, { method: 'POST' })
+    cancelTarget.value = null
+    await load()
+    flash.value = `Pengajuan #${doc.id} (${doc.original_name}) sudah dibatalkan.`
+    if (flashTimer) clearTimeout(flashTimer)
+    flashTimer = setTimeout(() => (flash.value = ''), 5000)
+  } catch (e: any) {
+    cancelError.value = e?.data?.message ?? 'Pengajuan gagal dibatalkan. Coba lagi.'
+  } finally {
+    cancelling.value = false
+  }
+}
+
+// hapus dokumen (petugas)
 const target = ref<any | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
@@ -105,18 +141,32 @@ onBeforeUnmount(() => {
     @cancel="cancelDelete"
   />
 
+  <ConfirmDialog
+    :open="!!cancelTarget"
+    title="Batalkan pengajuan ini?"
+    message="Pengajuan akan ditarik dan tidak lagi ditinjau petugas. Dokumen tetap tercatat sebagai dibatalkan."
+    :detail="cancelTarget ? `${cancelTarget.original_name} · #${cancelTarget.id}` : ''"
+    confirm-label="Ya, batalkan"
+    cancel-label="Tidak"
+    :busy="cancelling"
+    :error="cancelError"
+    @confirm="doCancel"
+    @cancel="abortCancel"
+  />
+
   <main class="page">
     <div>
       <h1 style="margin: 0 0 4px">Riwayat pemeriksaan</h1>
       <p class="muted" style="margin: 0">
-        {{ user?.is_admin ? 'Semua dokumen.' : 'Dokumen yang kamu unggah.' }} Cari berdasarkan nama berkas, nomor invoice, penerbit, atau nasabah.
+        <template v-if="user?.is_admin">Semua dokumen. Cari berdasarkan nama berkas, nomor invoice, penerbit, atau nasabah.</template>
+        <template v-else>Dokumen yang sudah dikirim tidak dapat dihapus. Pengajuan bisa dibatalkan selama masih ditinjau.</template>
       </p>
     </div>
 
     <form class="card filters" @submit.prevent="load">
       <div class="wide">
         <label for="q">Cari</label>
-        <input id="q" v-model="q" type="search" placeholder="Nama berkas, nomor invoice, penerbit, atau nasabah" />
+        <input id="q" v-model="q" type="search" placeholder="Nama berkas, nomor invoice, atau penerbit" />
       </div>
       <div v-if="user?.is_admin">
         <label for="r">Status</label>
@@ -128,12 +178,13 @@ onBeforeUnmount(() => {
         </select>
       </div>
       <div>
-        <label for="c">Konfirmasi</label>
+        <label for="c">{{ user?.is_admin ? 'Konfirmasi' : 'Status' }}</label>
         <select id="c" v-model="confirmed">
           <option value="">Semua</option>
-          <option value="no">Belum diputuskan</option>
-          <option value="yes">Sudah dikonfirmasi</option>
+          <option value="no">{{ user?.is_admin ? 'Belum diputuskan' : 'Sedang ditinjau' }}</option>
+          <option value="yes">{{ user?.is_admin ? 'Sudah dikonfirmasi' : 'Disetujui' }}</option>
           <option value="rejected">Ditolak</option>
+          <option value="cancelled">Dibatalkan</option>
         </select>
       </div>
       <div>
@@ -174,16 +225,22 @@ onBeforeUnmount(() => {
         </div>
         <div class="state">
           <span v-if="d.risk" class="chip" :class="d.risk.status">{{ statusShort[d.risk.status] }}</span>
-          <span v-else-if="d.review" class="chip" :class="d.review.state">{{ ({ processing: 'Diproses', under_review: 'Ditinjau', approved: 'Disetujui', rejected: 'Ditolak' } as any)[d.review.state] }}</span>
+          <span v-else-if="d.review" class="chip" :class="d.review.state">{{ ({ processing: 'Diproses', under_review: 'Ditinjau', approved: 'Disetujui', rejected: 'Ditolak', cancelled: 'Dibatalkan' } as any)[d.review.state] }}</span>
           <span v-else class="chip red">Gagal</span>
-          <template v-if="d.risk">{{ d.confirmed_at ? 'Terkonfirmasi' : d.rejected_at ? 'Ditolak' : 'Belum diputuskan' }}</template>
+          <template v-if="d.risk">{{ d.confirmed_at ? 'Terkonfirmasi' : d.rejected_at ? 'Ditolak' : d.cancelled_at ? 'Dibatalkan nasabah' : 'Belum diputuskan' }}</template>
         </div>
         <div class="act">
           <button type="button" class="btn secondary" style="height: 36px" @click="openPdf(d.id)">PDF</button>
-          <!-- dokumen terkonfirmasi sudah tercatat di ledger, jadi tidak bisa dihapus -->
-          <button v-if="!d.confirmed_at" type="button" class="btn danger" style="height: 36px" @click="askDelete(d)">Hapus</button>
-          <span v-else class="slot" />
-          <NuxtLink :to="`/documents/${d.id}`" class="lnk">{{ user?.is_admin && !d.confirmed_at && !d.rejected_at ? 'Periksa' : 'Detail' }}</NuxtLink>
+          <!-- petugas: hapus (tidak untuk dokumen terkonfirmasi); nasabah: batalkan selama masih ditinjau -->
+          <template v-if="user?.is_admin">
+            <button v-if="!d.confirmed_at" type="button" class="btn danger" style="height: 36px" @click="askDelete(d)">Hapus</button>
+            <span v-else class="slot" />
+          </template>
+          <template v-else>
+            <button v-if="d.review?.state === 'under_review'" type="button" class="btn danger" style="height: 36px" @click="askCancel(d)">Batalkan</button>
+            <span v-else class="slot" />
+          </template>
+          <NuxtLink :to="`/documents/${d.id}`" class="lnk">{{ user?.is_admin && !d.confirmed_at && !d.rejected_at && !d.cancelled_at ? 'Periksa' : 'Detail' }}</NuxtLink>
         </div>
       </article>
 
@@ -221,6 +278,7 @@ onBeforeUnmount(() => {
 .chip.yellow { background: #FFF1CC; color: #6B3F06; }
 .chip.red, .chip.rejected { background: #FDE2E2; color: #7F1D1D; }
 .chip.approved { background: #E3F4EA; color: #14532D; }
+.chip.cancelled { background: #ECEFF3; color: #4B5563; }
 .chip.under_review, .chip.processing { background: #E8EEFF; color: #1D3FBF; }
 
 .pager { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid #E5E9F0; }

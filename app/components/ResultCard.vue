@@ -3,12 +3,13 @@ const props = withDefaults(defineProps<{ doc: any; open?: boolean }>(), { open: 
 const { user } = useAuth()
 const openPdf = useOpenPdf()
 const isStaff = computed(() => !!user.value?.is_admin)
-const reviewText: Record<string, string> = { processing: 'Sedang diproses', under_review: 'Sedang ditinjau', approved: 'Disetujui', rejected: 'Ditolak' }
+const reviewText: Record<string, string> = { processing: 'Sedang diproses', under_review: 'Sedang ditinjau', approved: 'Disetujui', rejected: 'Ditolak', cancelled: 'Dibatalkan' }
 const reviewBanner: Record<string, string> = {
   processing: 'Dokumen sedang diproses',
   under_review: 'Dokumen diterima · Sedang ditinjau petugas',
   approved: 'Disetujui petugas',
   rejected: 'Ditolak petugas',
+  cancelled: 'Pengajuan dibatalkan',
 }
 
 const d = computed(() => props.doc)
@@ -73,6 +74,8 @@ const banner = computed(() => {
           </svg>
           {{ banner }}
         </div>
+
+        <p v-if="d.cancelled_at" class="muted" style="margin: 0">Dibatalkan oleh nasabah pada {{ fmtDateTime(d.cancelled_at) }}.</p>
 
         <ul v-if="d.risk.reasons?.length && !settled" class="reasons">
           <li v-for="r in d.risk.reasons" :key="r.code" class="reason">
@@ -139,6 +142,7 @@ const banner = computed(() => {
 .body { display: grid; gap: 16px; margin-top: 16px; }
 .chip { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
 .chip.green, .banner.green, .chip.approved, .banner.approved { background: #E3F4EA; color: #14532D; }
+.chip.cancelled, .banner.cancelled { background: #ECEFF3; color: #4B5563; }
 .chip.under_review, .banner.under_review, .chip.processing, .banner.processing { background: #E8EEFF; color: #1D3FBF; }
 .chip.yellow, .banner.yellow { background: #FFF1CC; color: #6B3F06; }
 .chip.red, .banner.red, .chip.rejected, .banner.rejected { background: #FDE2E2; color: #7F1D1D; }

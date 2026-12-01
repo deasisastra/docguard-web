@@ -2,9 +2,13 @@
 const { api } = useApi()
 const { user } = useAuth()
 
+// petugas tidak mengunggah: arahkan ke daftar ajuan
+watchEffect(() => {
+  if (user.value?.is_admin) navigateTo('/ajuan', { replace: true })
+})
+
 const file = ref<File | null>(null)
 const previewBase = ref('')
-const nasabah = ref('')
 const purpose = ref('')
 
 const amount = ref('')
@@ -74,7 +78,6 @@ async function submit() {
   error.value = ''
   const amt = amount.value.replace(/\s/g, '').replace(',', '.')
   if (!file.value) return (error.value = 'Pilih berkas PDF dulu.')
-  if (user.value?.is_admin && nasabah.value.trim().length < 2) return (error.value = 'Isi nama nasabah.')
   if (purpose.value.trim().length < 3) return (error.value = 'Isi tujuan transaksi.')
   if (!/^\d+(\.\d{1,2})?$/.test(amt)) return (error.value = 'Nominal harus angka, contoh 5000 atau 5000.50.')
   if (!currency.value) return (error.value = 'Pilih mata uang transaksi.')
@@ -85,7 +88,6 @@ async function submit() {
   const key = currentKey.value
   const body = new FormData()
   body.append('file', file.value)
-  if (user.value?.is_admin) body.append('nasabah_name', nasabah.value.trim())
   body.append('transaction_purpose', purpose.value.trim())
   body.append('requested_amount', amt)
   body.append('use_date', useDate.value)
@@ -150,11 +152,6 @@ async function submit() {
           <span class="pick">{{ file ? 'Ganti berkas' : 'Pilih berkas' }}</span>
         </label>
         <input id="f" class="sr" type="file" accept="application/pdf" @change="onFile" />
-      </div>
-
-      <div v-if="user?.is_admin">
-        <label for="n">Nama nasabah</label>
-        <input id="n" v-model="nasabah" placeholder="Nasabah yang mengajukan transaksi" autocomplete="off" />
       </div>
 
       <div>
