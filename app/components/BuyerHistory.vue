@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Pembeli ("ditagihkan kepada") menurut dokumen, beserta dokumen lain yang pernah diunggah dengan nama itu.
-const props = defineProps<{ docId: number; buyer?: string | null }>()
+const props = defineProps<{ docId: number; buyer?: string | null; typed?: string | null }>()
 const { api } = useApi()
 
 const data = ref<any>(null)
@@ -11,7 +11,8 @@ async function load() {
   loading.value = true
   failed.value = false
   try {
-    const r = await api(`/documents/${props.docId}/buyer-history`)
+    const t = (props.typed ?? '').trim()
+    const r = await api(`/documents/${props.docId}/buyer-history${t ? `?buyer=${encodeURIComponent(t)}` : ''}`)
     data.value = r.data ?? r
   } catch {
     failed.value = true
@@ -21,8 +22,16 @@ async function load() {
 }
 onMounted(load)
 watch(() => props.docId, load)
+// petugas mengetik nama pembeli: cari ulang setelah berhenti mengetik sebentar
+let timer: ReturnType<typeof setTimeout> | null = null
+watch(() => props.typed, () => {
+  if (timer) clearTimeout(timer)
+  timer = setTimeout(load, 600)
+})
+onBeforeUnmount(() => { if (timer) clearTimeout(timer) })
+const manual = computed(() => !!props.typed?.trim() && props.typed.trim() !== (props.buyer ?? '').trim())
 
-const name = computed(() => data.value?.buyer ?? props.buyer ?? null)
+const name = computed(() => (props.typed?.trim() ? props.typed.trim() : null) ?? data.value?.buyer ?? props.buyer ?? null)
 const items = computed<any[]>(() => data.value?.items ?? [])
 const stateText: Record<string, string> = { confirmed: 'Dikonfirmasi', rejected: 'Ditolak', pending: 'Belum diputuskan' }
 // dokumen yang menunggu keputusan memakai warna status sistem; yang sudah diputuskan hijau atau merah
@@ -33,7 +42,7 @@ const chipClass = (it: any) => (it.state === 'pending' ? (it.status ?? 'yellow')
   <section class="buyer" aria-label="Pembeli menurut dokumen">
     <div class="top">
       <span class="eyebrow">Ditagihkan kepada</span>
-      <span v-if="name" class="tag">Terbaca dari dokumen</span>
+      <span v-if="name" class="tag">{{ manual ? 'Diisi petugas' : 'Terbaca dari dokumen' }}</span>
     </div>
     <strong class="nm">{{ name ?? 'Nama pembeli tidak terbaca' }}</strong>
 

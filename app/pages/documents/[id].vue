@@ -1,9 +1,17 @@
 <script setup lang="ts">
 const route = useRoute()
+const router = useRouter()
 const { api } = useApi()
 const { user } = useAuth()
 
 const id = Number(route.params.id)
+
+// Kembali ke halaman sebelumnya (daftar dengan tab, halaman, dan urutan yang sama). Tanpa riwayat, ke daftar bawaan.
+const cameFrom = import.meta.client ? ((router.options.history.state?.back as string | null) ?? null) : null
+function goBack() {
+  if (cameFrom) router.back()
+  else navigateTo(user.value?.is_admin ? '/ajuan' : '/riwayat')
+}
 const doc = ref<any>(null)
 const loading = ref(true)
 const loadError = ref('')
@@ -14,10 +22,11 @@ const pdfError = ref('')
 const currencies = ['IDR', 'USD', 'EUR', 'JPY', 'CNY', 'SGD', 'GBP', 'AUD', 'MYR', 'HKD', 'CHF', 'THB']
 const f = reactive({
   amount: '', currency: '', invoice_number: '', issuer: '',
-  issue_date: '', due_date: '', invoice_choice: '', transaction_ref: '', branch: '',
+  issue_date: '', due_date: '', buyer: '', invoice_choice: '', transaction_ref: '', branch: '',
 })
 const saving = ref(false)
 const rejecting = ref(false)
+const rejectBranch = ref('')
 const reason = ref('')
 const rejectError = ref('')
 const problem = ref<{ message: string; reasons: { code: string; message: string }[] } | null>(null)
@@ -33,8 +42,47 @@ const readOnly = computed(() => !user.value?.is_admin || !!doc.value?.confirmed_
 const isExact = computed(() => inv.value?.match_status === 'exact')
 // Dokumen hanya boleh dipakai sekali: invoice yang sudah tercatat tidak bisa dikonfirmasi lagi,
 // dan untuk invoice yang mirip petugas harus memastikan dokumen ini memang bukan yang sama.
-const canSubmit = computed(() => !saving.value && !isExact.value && !(isNear.value && f.invoice_choice !== 'new'))
+const canSubmit = computed(() => !saving.value && !doc.value?.cancelled_at && !isExact.value && !live.value?.red && !(isNear.value && f.invoice_choice !== 'new'))
 const dupReason = computed(() => (doc.value?.risk?.reasons ?? []).find((r: any) => r.code === 'already_uploaded') ?? null)
+
+// Pratinjau penilaian dari data yang sedang diisi petugas. Tidak disimpan; status resmi baru tercatat saat konfirmasi atau tolak.
+const live = ref<any>(null)
+const liveBusy = ref(false)
+let liveTimer: ReturnType<typeof setTimeout> | null = null
+let liveSeq = 0
+const shownStatus = computed(() => live.value?.risk?.status ?? doc.value?.risk?.status)
+const shownReasons = computed<any[]>(() => live.value?.risk?.reasons ?? doc.value?.risk?.reasons ?? [])
+const shownCompare = computed(() => (live.value ? live.value.compare : doc.value?.compare))
+
+async function runPreview() {
+  const seq = ++liveSeq
+  liveBusy.value = true
+  const body: Record<string, any> = {}
+  const amount = f.amount.replace(/\s/g, '').replace(',', '.')
+  if (/^\d+(\.\d{1,2})?$/.test(amount)) body.amount = amount
+  for (const k of ['currency', 'invoice_number', 'issuer', 'issue_date', 'due_date'] as const) {
+    if ((f as any)[k]) body[k] = (f as any)[k]
+  }
+  try {
+    const r = await api(`/documents/${id}/preview`, { method: 'POST', body })
+    if (seq !== liveSeq) return
+    const d = r?.data ?? null
+    if (d && !d.incomplete) live.value = d
+  } catch {
+    // pratinjau hanya bantuan; kegagalannya tidak mengganggu pengisian
+  } finally {
+    if (seq === liveSeq) liveBusy.value = false
+  }
+}
+watch(
+  () => [f.invoice_number, f.issuer, f.issue_date, f.due_date, f.amount, f.currency],
+  () => {
+    if (!doc.value || readOnly.value) return
+    if (liveTimer) clearTimeout(liveTimer)
+    liveTimer = setTimeout(runPreview, 600)
+  },
+)
+onBeforeUnmount(() => { if (liveTimer) clearTimeout(liveTimer) })
 
 const verdictText: Record<string, string> = { same: 'sama persis', similar: 'mirip', different: 'berbeda' }
 
@@ -45,6 +93,7 @@ function fill(d: any) {
   f.issuer = d.fields?.sender ?? ''
   f.issue_date = d.fields?.doc_date ?? ''
   f.due_date = d.invoice?.due_date ?? ''
+  f.buyer = d.buyer?.name ?? ''
 }
 
 async function loadPdf() {
@@ -98,7 +147,7 @@ async function confirm() {
   if (!f.branch) return fail('Pilih cabang yang mengonfirmasi.')
 
   const body: Record<string, any> = { amount, transaction_ref: f.transaction_ref.trim(), branch: f.branch }
-  for (const k of ['currency', 'invoice_number', 'issuer', 'issue_date', 'due_date', 'invoice_choice'] as const) {
+  for (const k of ['currency', 'invoice_number', 'issuer', 'issue_date', 'due_date', 'buyer', 'invoice_choice'] as const) {
     if ((f as any)[k]) body[k] = (f as any)[k]
   }
 
@@ -110,7 +159,7 @@ async function confirm() {
       open: true, kind: 'success', title: 'Dokumen dikonfirmasi',
       message: 'Dokumen sudah dikonfirmasi.',
       detail: 'Status dokumen sekarang hijau.',
-      actionLabel: 'Ke riwayat',
+      actionLabel: 'Kembali ke daftar',
     }
   } catch (e: any) {
     const d = e?.data ?? {}
@@ -139,14 +188,18 @@ async function reject() {
     rejectError.value = 'Alasan penolakan minimal 5 karakter.'
     return
   }
+  if (!rejectBranch.value) {
+    rejectError.value = 'Pilih cabang yang menolak.'
+    return
+  }
   saving.value = true
   try {
-    const r = await api(`/documents/${id}/reject`, { method: 'POST', body: { reason: reason.value.trim() } })
+    const r = await api(`/documents/${id}/reject`, { method: 'POST', body: { reason: reason.value.trim(), branch: rejectBranch.value } })
     doc.value = r.data ?? r
     rejecting.value = false
     notice.value = {
       open: true, kind: 'success', title: 'Dokumen ditolak',
-      message: 'Penolakan dan alasannya sudah tersimpan.', actionLabel: 'Ke riwayat',
+      message: 'Penolakan dan alasannya sudah tersimpan.', actionLabel: 'Kembali ke daftar',
     }
   } catch (e: any) {
     const d = e?.data ?? {}
@@ -160,10 +213,10 @@ async function reject() {
 
 <template>
   <AppHeader />
-  <NoticeDialog v-bind="notice" @close="notice.open = false" @action="navigateTo('/riwayat')" />
+  <NoticeDialog v-bind="notice" @close="notice.open = false" @action="goBack" />
 
   <main class="wrap">
-    <NuxtLink to="/riwayat" class="back">← Riwayat</NuxtLink>
+    <a href="#" class="back" @click.prevent="goBack">← {{ user?.is_admin ? 'Daftar ajuan' : 'Dokumen saya' }}</a>
     <h1>Periksa dan konfirmasi</h1>
 
     <p v-if="loading" class="muted">Memuat…</p>
@@ -185,7 +238,8 @@ async function reject() {
     </template>
 
     <!-- konfirmasi petugas -->
-    <div v-else-if="doc" class="grid">
+    <template v-else-if="doc">
+    <div class="grid">
       <section class="card pdf">
         <div class="pdfbar">
           <strong>{{ doc.original_name }}</strong>
@@ -197,7 +251,10 @@ async function reject() {
       </section>
 
       <form class="card form" @submit.prevent="confirm">
-        <div class="banner" :class="doc.risk.status">{{ statusLabel[doc.risk.status] }}</div>
+        <div class="banner" :class="shownStatus">{{ statusLabel[shownStatus] }}</div>
+        <p v-if="live" class="muted" style="margin: 0; font-size: 13px">
+          Penilaian diperbarui dari data yang kamu isi<template v-if="liveBusy"> (memeriksa…)</template>. Belum disimpan sampai kamu mengonfirmasi atau menolak.
+        </p>
         <p class="muted" style="margin: 0">
           Diunggah oleh <strong>{{ doc.uploaded_by ?? '-' }}</strong> untuk nasabah <strong>{{ doc.nasabah?.name ?? '-' }}</strong>.
           Dokumen ini hanya boleh dipakai satu kali.<br />
@@ -220,8 +277,8 @@ async function reject() {
           </button>
         </div>
 
-        <ul v-if="doc.risk.reasons?.length" class="reasons">
-          <li v-for="r in doc.risk.reasons" :key="r.code">
+        <ul v-if="shownReasons.length" class="reasons">
+          <li v-for="r in shownReasons" :key="r.code">
             <strong>{{ reasonView(r).title }}</strong>
             <span v-if="reasonView(r).hint">{{ reasonView(r).hint }}</span>
           </li>
@@ -244,6 +301,10 @@ async function reject() {
             <label for="iss">Penerbit</label>
             <input id="iss" v-model="f.issuer" />
           </div>
+          <div class="wide">
+            <label for="buyer">Pembeli (ditagihkan kepada)</label>
+            <input id="buyer" v-model="f.buyer" placeholder="Isi bila tidak terbaca atau salah baca" />
+          </div>
           <div>
             <label for="cur">Mata uang</label>
             <select id="cur" v-model="f.currency">
@@ -264,10 +325,6 @@ async function reject() {
             <div class="readonly">{{ doc.request?.use_date ?? '-' }}</div>
           </div>
         </div>
-
-        <CompareTable :compare="doc.compare" />
-
-        <BuyerHistory :doc-id="doc.id" :buyer="doc.buyer?.name" />
 
         <fieldset v-if="isNear" class="choice">
           <legend>Ada invoice yang mirip. Apakah ini dokumen yang sama?</legend>
@@ -333,6 +390,11 @@ async function reject() {
         <div v-if="rejecting" class="rejectbox">
           <label for="why">Alasan penolakan</label>
           <textarea id="why" v-model="reason" rows="3" placeholder="Contoh: nominal tidak sesuai dokumen pendukung" />
+          <label for="rbr">Cabang yang menolak</label>
+          <select id="rbr" v-model="rejectBranch">
+            <option value="" disabled>Pilih cabang</option>
+            <option v-for="b in BRANCHES" :key="b" :value="b">{{ b }}</option>
+          </select>
           <small class="muted">Penolakan bersifat final. Alasan, nama petugas, dan waktunya tersimpan.</small>
           <p v-if="rejectError" class="error" role="alert" style="margin: 0">{{ rejectError }}</p>
         </div>
@@ -349,6 +411,13 @@ async function reject() {
         </div>
       </form>
     </div>
+
+    <!-- di luar grid supaya PDF yang menempel tidak menutupi tabel; memakai lebar penuh -->
+    <div class="full">
+      <CompareTable :compare="shownCompare" />
+      <BuyerHistory :doc-id="doc.id" :buyer="doc.buyer?.name" :typed="f.buyer" />
+    </div>
+    </template>
   </main>
 </template>
 
@@ -357,9 +426,10 @@ async function reject() {
 .back { font-weight: 600; text-decoration: none; }
 h1 { margin: 8px 0 20px; }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 20px; align-items: start; }
-.pdf { position: sticky; top: 16px; padding: 0; overflow: hidden; }
+.full { display: grid; gap: 16px; margin-top: 20px; }
+.pdf { position: sticky; top: 16px; height: calc(100vh - 32px); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .pdfbar { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
-.pdf iframe { display: block; width: 100%; height: 78vh; border: 0; background: #eef1f6; }
+.pdf iframe { display: block; width: 100%; flex: 1; min-height: 0; border: 0; background: #eef1f6; }
 .pdf .error, .pdf .muted { margin: 16px; }
 .form { display: grid; gap: 18px; }
 .banner { padding: 14px 16px; border-radius: 10px; font-weight: 600; }
@@ -371,7 +441,8 @@ h1 { margin: 8px 0 20px; }
 .reasons span { font-size: 13px; color: var(--muted); }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .readonly { min-height: 44px; display: flex; align-items: center; padding: 0 2px; font-weight: 700; color: var(--red); }
-.fields > div:nth-child(8) .readonly { color: var(--text); }
+.fields > div.wide { grid-column: 1 / -1; }
+.fields > div:nth-child(9) .readonly { color: var(--text); }
 .choice { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 14px; margin: 0; display: grid; gap: 10px; }
 .choice legend { padding: 0 6px; font-size: 13px; font-weight: 600; }
 .cand { display: flex; gap: 12px; align-items: flex-start; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-weight: 400; font-size: 14px; }
@@ -396,8 +467,8 @@ h1 { margin: 8px 0 20px; }
 .calc .sum.bad td { color: var(--red); }
 @media (max-width: 1000px) {
   .grid { grid-template-columns: 1fr; }
-  .pdf { position: static; }
-  .pdf iframe { height: 60vh; }
+  .pdf { position: static; height: auto; }
+  .pdf iframe { flex: none; height: 60vh; }
   .fields { grid-template-columns: 1fr; }
 }
 .cand.dup { cursor: default; background: #f8fafc; }

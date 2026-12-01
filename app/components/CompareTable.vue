@@ -38,8 +38,14 @@ const decisionText: Record<string, string> = {
             <td><span class="m" :class="r.match ? 'yes' : 'no'">{{ r.match ? 'Match' : 'Beda' }}</span></td>
           </tr>
           <tr class="info">
-            <td>8</td><td>Sequence Number</td>
-            <td colspan="2">Dokumen ini sudah diunggah {{ c.sequence }} kali (termasuk unggahan ini)</td>
+            <td>8</td>
+            <td>
+              Sequence Number
+              <small class="tag">info</small>
+              <small class="seqn">Diunggah {{ c.sequence }} kali (termasuk unggahan ini)</small>
+            </td>
+            <td>{{ c.sequence_a || '-' }}</td>
+            <td>{{ c.sequence_b || '-' }}</td>
             <td><span class="m">Info</span></td>
           </tr>
         </tbody>
@@ -53,7 +59,7 @@ const decisionText: Record<string, string> = {
     <p class="dec" :class="c.decision">{{ decisionText[c.decision] }}</p>
     <p class="muted note">
       Currency, Amount, Transaction Purpose, dan Cabang bisa sama pada transaksi berulang dengan mitra yang sama,
-      jadi kecocokan di situ saja tidak dianggap mencurigakan. Sequence Number hanya informasi dan tidak dihitung.
+      jadi kecocokan di situ saja tidak dianggap mencurigakan. Sequence Number adalah nomor transaksi yang diisi petugas saat konfirmasi (kosong bila belum/tidak dikonfirmasi); hanya informasi dan tidak dihitung.
     </p>
   </section>
 </template>
@@ -63,14 +69,18 @@ const decisionText: Record<string, string> = {
 .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
 .lnk { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
 .scroll { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 520px; }
-th { text-align: left; background: #1F4E79; color: #fff; padding: 8px 10px; font-weight: 600; }
-td { padding: 8px 10px; border-bottom: 1px solid #E5E9F0; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 640px; table-layout: fixed; }
+th:nth-child(1), td:nth-child(1) { width: 48px; }
+th:nth-child(2), td:nth-child(2) { width: 22%; }
+th:nth-child(5), td:nth-child(5) { width: 96px; text-align: center; }
+th { text-align: left; background: #1F4E79; color: #fff; padding: 10px 12px; font-weight: 600; }
+td { padding: 10px 12px; vertical-align: top; border-bottom: 1px solid #E5E9F0; overflow-wrap: anywhere; }
 .tag { margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #EEF1F6; color: #4B5563; }
-.m { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: #EEF1F6; color: #4B5563; }
+.m { display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: #EEF1F6; color: #4B5563; }
 .m.yes { background: #FFF1CC; color: #6B3F06; }
 .m.no { background: #E3F4EA; color: #14532D; }
 .info td { color: #4B5563; }
+.seqn { display: block; margin-top: 2px; font-size: 11px; color: #6B7280; }
 .sum { margin: 0; font-size: 14px; }
 .dec { margin: 0; padding: 10px 12px; border-radius: 8px; font-weight: 700; }
 .dec.red { background: #FDE2E2; color: #7F1D1D; }
